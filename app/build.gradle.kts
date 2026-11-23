@@ -28,11 +28,21 @@ android {
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    signingConfigs {
+        create("release") {
+            storeFile = rootProject.file("release/cloroapp-release.jks")
+            storePassword = System.getenv("KEYSTORE_PASSWORD") ?: "cloro123"
+            keyAlias = System.getenv("KEY_ALIAS") ?: "cloroapp"
+            keyPassword = System.getenv("KEY_PASSWORD") ?: "cloro123"
+        }
+    }
+
     buildTypes {
         debug {
             enableUnitTestCoverage = true
         }
         release {
+            signingConfig = signingConfigs.getByName("release")
             optimization {
                 enable = false
             }
