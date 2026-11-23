@@ -7,6 +7,8 @@ import com.example.cloroapp.data.Granja
 import com.example.cloroapp.data.NivelCloro
 import com.example.cloroapp.data.PreferenciasRepository
 import com.example.cloroapp.data.PuntoResumen
+import com.example.cloroapp.data.external.ClimaRepository
+import com.example.cloroapp.data.external.EstadoClima
 import com.example.cloroapp.domain.Periodo
 import com.example.cloroapp.domain.RangosCloro
 import com.example.cloroapp.domain.TipoPunto
@@ -20,8 +22,11 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** Lista de granjas y puntos con su estado actual y creación de nuevos puntos (POST). */
-class PuntosViewModel(private val repo: CloroRepository) : ViewModel() {
+/** Lista de granjas y puntos con su estado actual, clima externo por granja (Open-Meteo) y creación de nuevos puntos (POST). */
+class PuntosViewModel(
+    private val repo: CloroRepository,
+    private val climaRepo: ClimaRepository = ClimaRepository()
+) : ViewModel() {
     val puntos: StateFlow<List<PuntoResumen>> =
         repo.puntos.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
@@ -30,6 +35,20 @@ class PuntosViewModel(private val repo: CloroRepository) : ViewModel() {
 
     private val _mensaje = MutableStateFlow<String?>(null)
     val mensaje: StateFlow<String?> = _mensaje.asStateFlow()
+
+    private val _estadoClima = MutableStateFlow<EstadoClima>(EstadoClima.Cargando)
+    val estadoClima: StateFlow<EstadoClima> = _estadoClima.asStateFlow()
+
+    init {
+        actualizarClima()
+    }
+
+    fun actualizarClima() {
+        viewModelScope.launch {
+            _estadoClima.value = EstadoClima.Cargando
+            _estadoClima.value = climaRepo.obtenerClimaGranjas()
+        }
+    }
 
     fun cargarGranjas() {
         viewModelScope.launch {

@@ -11,12 +11,15 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -39,6 +42,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.cloroapp.data.Granja
 import com.example.cloroapp.data.Usuario
+import com.example.cloroapp.data.external.ClimaGranja
+import com.example.cloroapp.data.external.EstadoClima
 import com.example.cloroapp.domain.EstadoCloro
 import com.example.cloroapp.domain.Formato
 import com.example.cloroapp.domain.TipoPunto
@@ -61,6 +66,7 @@ fun PuntosScreen(
     val puntos by vm.puntos.collectAsStateWithLifecycle()
     val granjas by vm.granjas.collectAsStateWithLifecycle()
     val mensaje by vm.mensaje.collectAsStateWithLifecycle()
+    val estadoClima by vm.estadoClima.collectAsStateWithLifecycle()
     val estadoSync by sesionVm.estadoSync.collectAsStateWithLifecycle()
     val ultimaSync by sesionVm.ultimaSincronizacion.collectAsStateWithLifecycle()
     val agrupados = remember(puntos) { puntos.groupBy { it.granjaNombre } }
@@ -156,14 +162,95 @@ fun PuntosScreen(
                 }
             }
 
+            when (val climaActual = estadoClima) {
+                is EstadoClima.Cargando -> {
+                    item(key = "clima-cargando") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Text(
+                                    text = "Consultando clima de las granjas en Open-Meteo…",
+                                    style = MaterialTheme.typography.bodySmall
+                                )
+                            }
+                        }
+                    }
+                }
+
+                is EstadoClima.Error -> {
+                    item(key = "clima-error") {
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.errorContainer
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Clima externo no disponible (Open-Meteo)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                    Text(
+                                        text = climaActual.mensaje,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                                TextButton(onClick = vm::actualizarClima) {
+                                    Icon(
+                                        Icons.Filled.Refresh,
+                                        contentDescription = "Reintentar clima",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(" Reintentar")
+                                }
+                            }
+                        }
+                    }
+                }
+
+                is EstadoClima.Exito -> Unit
+            }
+
             agrupados.forEach { (granja, lista) ->
                 item(key = "granja-$granja") {
-                    Text(
-                        text = granja,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = granja,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        val climaGranja = (estadoClima as? EstadoClima.Exito)?.porGranja?.get(granja)
+                        if (climaGranja != null) {
+                            TarjetaClimaGranja(
+                                clima = climaGranja,
+                                onReintentar = vm::actualizarClima
+                            )
+                        }
+                    }
                 }
                 items(lista, key = { it.puntoId }) { punto ->
                     TarjetaPunto(punto = punto, onClick = { onAbrirPunto(punto.puntoId) })
@@ -207,6 +294,71 @@ fun PuntosScreen(
             },
             onCerrar = { mostrarDialogoNuevo = false }
         )
+    }
+}
+
+/** Tarjeta de clima en tiempo real por granja (Open-Meteo API externa, desacoplada de Room y Spring Boot). */
+@Composable
+private fun TarjetaClimaGranja(
+    clima: ClimaGranja,
+    onReintentar: () -> Unit
+) {
+    val fondo = if (clima.alertaEvaporacion) {
+        EstadoCloro.ADVERTENCIA.paleta().fondo
+    } else {
+        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+    }
+    val colorTexto = if (clima.alertaEvaporacion) {
+        EstadoCloro.ADVERTENCIA.paleta().texto
+    } else {
+        MaterialTheme.colorScheme.onSecondaryContainer
+    }
+
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(containerColor = fondo)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "Clima actual · ${clima.descripcionClima}",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = colorTexto
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "${Formato.decimal(clima.temperaturaC)} °C · Humedad ${clima.humedadRelativa}%",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorTexto
+                    )
+                    TextButton(onClick = onReintentar) {
+                        Icon(
+                            Icons.Filled.Refresh,
+                            contentDescription = "Actualizar clima",
+                            modifier = Modifier.size(16.dp),
+                            tint = colorTexto
+                        )
+                    }
+                }
+            }
+            Text(
+                text = clima.notaOperativa,
+                style = MaterialTheme.typography.bodySmall,
+                color = colorTexto
+            )
+        }
     }
 }
 
