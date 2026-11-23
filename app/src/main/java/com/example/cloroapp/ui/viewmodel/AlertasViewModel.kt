@@ -160,6 +160,20 @@ class AlertaDetalleViewModel(private val repo: CloroRepository) : ViewModel() {
             _mensaje.value = repo.cerrarAlerta(alertaId.value) ?: "Alerta validada y cerrada correctamente."
         }
     }
+
+    fun editarAccion(accionId: Long, nuevaDescripcion: String) {
+        viewModelScope.launch {
+            val error = repo.actualizarAccionCorrectiva(accionId, nuevaDescripcion)
+            _mensaje.value = error ?: "Acción correctiva actualizada correctamente."
+        }
+    }
+
+    fun eliminarAccion(accionId: Long) {
+        viewModelScope.launch {
+            val error = repo.eliminarAccionCorrectiva(accionId)
+            _mensaje.value = error ?: "Acción correctiva eliminada."
+        }
+    }
 }
 
 /** Panel de indicadores para supervisores y jefaturas (respuesta 28). */

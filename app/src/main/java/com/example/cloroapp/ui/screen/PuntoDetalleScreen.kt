@@ -12,17 +12,28 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,16 +44,20 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.cloroapp.data.ImagenUtils
+import com.example.cloroapp.data.PuntoResumen
 import com.example.cloroapp.data.Usuario
 import com.example.cloroapp.domain.ClasificadorCloro
 import com.example.cloroapp.domain.EstadoCloro
 import com.example.cloroapp.domain.Formato
 import com.example.cloroapp.domain.OrigenMedicion
 import com.example.cloroapp.domain.Periodo
+import com.example.cloroapp.domain.TipoPunto
+import com.example.cloroapp.domain.ValidadorFormularios
 import com.example.cloroapp.ui.AppViewModelProvider
 import com.example.cloroapp.ui.componentes.EncabezadoDetalle
 import com.example.cloroapp.ui.componentes.EtiquetaEstado
 import com.example.cloroapp.ui.componentes.GraficoCloro
+import com.example.cloroapp.ui.componentes.SelectorDesplegable
 import com.example.cloroapp.ui.componentes.TarjetaDato
 import com.example.cloroapp.ui.componentes.paleta
 import com.example.cloroapp.ui.viewmodel.PuntoDetalleViewModel
@@ -61,6 +76,10 @@ fun PuntoDetalleScreen(
     val historial by vm.historial.collectAsStateWithLifecycle()
     val periodo by vm.periodo.collectAsStateWithLifecycle()
     val rangos by vm.rangos.collectAsStateWithLifecycle()
+    val mensaje by vm.mensaje.collectAsStateWithLifecycle()
+
+    var mostrarDialogoEditar by remember { mutableStateOf(false) }
+    var mostrarConfirmarEliminar by remember { mutableStateOf(false) }
 
     val serie = remember(historial) { historial.asReversed().map { it.fechaHoraMillis to it.valorPpm } }
     val promedio = remember(historial) { if (historial.isEmpty()) null else historial.map { it.valorPpm }.average() }
@@ -103,6 +122,11 @@ fun PuntoDetalleScreen(
                                 color = colorTexto
                             )
                             Text(
+                                text = p.ubicacion,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = colorTexto
+                            )
+                            Text(
                                 text = p.valorPpm?.let { Formato.ppm(it) } ?: "Sin mediciones",
                                 style = MaterialTheme.typography.displaySmall,
                                 fontWeight = FontWeight.Bold,
@@ -135,6 +159,44 @@ fun PuntoDetalleScreen(
                         Button(onClick = { onRegistrar(p.puntoId) }, modifier = Modifier.fillMaxWidth()) {
                             Text("Registrar medición en este punto")
                         }
+                    }
+                }
+
+                if (usuario.rol.puedeGestionarPuntos) {
+                    item {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            OutlinedButton(
+                                onClick = { mostrarDialogoEditar = true },
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Edit, contentDescription = null)
+                                Text("  Editar punto")
+                            }
+                            OutlinedButton(
+                                onClick = { mostrarConfirmarEliminar = true },
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = MaterialTheme.colorScheme.error
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = null)
+                                Text("  Eliminar")
+                            }
+                        }
+                    }
+                }
+
+                if (mensaje != null) {
+                    item {
+                        Text(
+                            text = mensaje ?: "",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
                     }
                 }
             }
@@ -257,4 +319,116 @@ fun PuntoDetalleScreen(
             }
         }
     }
+
+    val pActual = punto
+    if (mostrarDialogoEditar && pActual != null) {
+        DialogoEditarPunto(
+            actual = pActual,
+            onGuardar = { galpon, ubicacion, tipo ->
+                vm.actualizarPunto(
+                    galpon = galpon,
+                    ubicacion = ubicacion,
+                    tipo = tipo,
+                    onExito = { mostrarDialogoEditar = false }
+                )
+            },
+            onCerrar = { mostrarDialogoEditar = false }
+        )
+    }
+
+    if (mostrarConfirmarEliminar && pActual != null) {
+        AlertDialog(
+            onDismissRequest = { mostrarConfirmarEliminar = false },
+            title = { Text("¿Eliminar el punto ${pActual.codigo}?") },
+            text = {
+                Text(
+                    "Se eliminará el punto de medición (${pActual.granjaNombre} · ${pActual.galpon}) " +
+                        "del servidor y de la base de datos local junto con su historial."
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        mostrarConfirmarEliminar = false
+                        vm.eliminarPunto(onEliminado = onVolver)
+                    }
+                ) {
+                    Text("Eliminar", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { mostrarConfirmarEliminar = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DialogoEditarPunto(
+    actual: PuntoResumen,
+    onGuardar: (galpon: String, ubicacion: String, tipo: TipoPunto) -> Unit,
+    onCerrar: () -> Unit
+) {
+    var galpon by remember(actual) { mutableStateOf(actual.galpon) }
+    var ubicacion by remember(actual) { mutableStateOf(actual.ubicacion) }
+    var tipo by remember(actual) { mutableStateOf(actual.tipo) }
+
+    val errorGalpon = remember(galpon) { ValidadorFormularios.validarGalpon(galpon) }
+    val errorUbicacion = remember(ubicacion) { ValidadorFormularios.validarUbicacionPunto(ubicacion) }
+    val valido = remember(galpon, ubicacion) {
+        ValidadorFormularios.validarEdicionPunto(galpon, ubicacion) == null
+    }
+
+    AlertDialog(
+        onDismissRequest = onCerrar,
+        title = { Text("Editar punto ${actual.codigo}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = galpon,
+                    onValueChange = { galpon = it.take(ValidadorFormularios.MAX_CARACTERES_GALPON) },
+                    label = { Text("Galpón") },
+                    isError = errorGalpon != null,
+                    supportingText = errorGalpon?.let { msg ->
+                        { Text(msg, color = MaterialTheme.colorScheme.error) }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = ubicacion,
+                    onValueChange = { ubicacion = it.take(ValidadorFormularios.MAX_CARACTERES_UBICACION) },
+                    label = { Text("Ubicación física") },
+                    isError = errorUbicacion != null,
+                    supportingText = errorUbicacion?.let { msg ->
+                        { Text(msg, color = MaterialTheme.colorScheme.error) }
+                    },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                SelectorDesplegable(
+                    etiqueta = "Tipo de punto",
+                    seleccionado = tipo,
+                    opciones = TipoPunto.entries,
+                    textoDe = { it.etiqueta },
+                    onSeleccion = { tipo = it }
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = valido,
+                onClick = { onGuardar(galpon, ubicacion, tipo) }
+            ) {
+                Text("Guardar cambios")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCerrar) {
+                Text("Cancelar")
+            }
+        }
+    )
 }

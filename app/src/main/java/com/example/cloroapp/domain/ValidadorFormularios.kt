@@ -12,6 +12,59 @@ object ValidadorFormularios {
     const val MIN_CARACTERES_CLAVE = 6
     const val MIN_CARACTERES_ACCION = 10
     const val MAX_CARACTERES_ACCION = 250
+    const val MIN_CARACTERES_CODIGO_PUNTO = 3
+    const val MAX_CARACTERES_CODIGO_PUNTO = 32
+    const val MAX_CARACTERES_GALPON = 80
+    const val MAX_CARACTERES_UBICACION = 160
+
+    private val REGEX_CODIGO_PUNTO = Regex("^[A-Za-z0-9_-]{3,32}$")
+
+    /** Valida el código identificador de un punto de medición (ej. MEL-05). */
+    fun validarCodigoPunto(codigo: String): String? {
+        val limpio = codigo.trim()
+        return when {
+            limpio.isEmpty() -> "Ingresa el código del punto (ej. MEL-05)."
+            limpio.length < MIN_CARACTERES_CODIGO_PUNTO ->
+                "El código debe tener al menos $MIN_CARACTERES_CODIGO_PUNTO caracteres."
+            limpio.length > MAX_CARACTERES_CODIGO_PUNTO ->
+                "El código no puede superar los $MAX_CARACTERES_CODIGO_PUNTO caracteres."
+            !REGEX_CODIGO_PUNTO.matches(limpio) ->
+                "Usa solo letras, números y guiones (ej. MEL-05)."
+            else -> null
+        }
+    }
+
+    /** Valida el nombre o número de galpón de un punto de medición. */
+    fun validarGalpon(galpon: String): String? {
+        val limpio = galpon.trim()
+        return when {
+            limpio.isEmpty() -> "Ingresa el galpón del punto (ej. Galpón 1)."
+            limpio.length < 2 -> "El nombre del galpón es demasiado corto."
+            limpio.length > MAX_CARACTERES_GALPON ->
+                "El galpón no puede superar los $MAX_CARACTERES_GALPON caracteres."
+            else -> null
+        }
+    }
+
+    /** Valida la ubicación física detallada del punto de medición. */
+    fun validarUbicacionPunto(ubicacion: String): String? {
+        val limpio = ubicacion.trim()
+        return when {
+            limpio.isEmpty() -> "Describe la ubicación del punto (ej. Salida de tanque)."
+            limpio.length < 3 -> "Detalla mejor la ubicación (mínimo 3 caracteres)."
+            limpio.length > MAX_CARACTERES_UBICACION ->
+                "La ubicación no puede superar los $MAX_CARACTERES_UBICACION caracteres."
+            else -> null
+        }
+    }
+
+    /** Valida todos los campos requeridos al crear un nuevo punto de medición. */
+    fun validarPunto(codigo: String, galpon: String, ubicacion: String): String? =
+        validarCodigoPunto(codigo) ?: validarGalpon(galpon) ?: validarUbicacionPunto(ubicacion)
+
+    /** Valida los campos editables de un punto de medición existente. */
+    fun validarEdicionPunto(galpon: String, ubicacion: String): String? =
+        validarGalpon(galpon) ?: validarUbicacionPunto(ubicacion)
 
     /** Devuelve un mensaje de error si el correo no es válido, o null si es correcto. */
     fun validarCorreo(correo: String): String? {

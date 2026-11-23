@@ -1,6 +1,7 @@
 package com.example.cloroapp.data
 
 import androidx.room.Dao
+import androidx.room.Delete
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
@@ -61,6 +62,15 @@ interface PuntoMedicionDao {
 
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertar(punto: PuntoMedicion): Long
+
+    @Update
+    suspend fun actualizar(punto: PuntoMedicion)
+
+    @Delete
+    suspend fun eliminar(punto: PuntoMedicion)
+
+    @Query("DELETE FROM puntos_medicion WHERE id = :id")
+    suspend fun eliminarPorId(id: Long)
 
     /** Puntos visibles para el usuario (todos para la jefatura; solo los de sus granjas para los demás). */
     @Query(
@@ -130,6 +140,9 @@ interface NivelCloroDao {
     @Query("UPDATE niveles_cloro SET sincronizado = 1 WHERE id = :id")
     suspend fun marcarSincronizada(id: Long)
 
+    @Query("DELETE FROM niveles_cloro WHERE id = :id")
+    suspend fun eliminarPorId(id: Long)
+
     @Query(
         """SELECT COUNT(*) FROM niveles_cloro
            WHERE origen = 'MANUAL' AND registradoPor = :nombre AND fechaHoraMillis >= :desde"""
@@ -163,6 +176,9 @@ interface AlertaDao {
 
     @Query("SELECT * FROM alertas WHERE id = :id")
     suspend fun obtenerPorId(id: Long): Alerta?
+
+    @Query("DELETE FROM alertas WHERE id = :id")
+    suspend fun eliminarPorId(id: Long)
 
     /** Solo hay una alerta pendiente por punto: las nuevas desviaciones se suman a ella. */
     @Query(
@@ -205,6 +221,21 @@ interface AlertaDao {
 interface AccionCorrectivaDao {
     @Insert
     suspend fun insertar(accion: AccionCorrectiva): Long
+
+    @Update
+    suspend fun actualizar(accion: AccionCorrectiva)
+
+    @Delete
+    suspend fun eliminar(accion: AccionCorrectiva)
+
+    @Query("SELECT * FROM acciones_correctivas WHERE id = :id")
+    suspend fun obtenerPorId(id: Long): AccionCorrectiva?
+
+    @Query("UPDATE acciones_correctivas SET descripcion = :descripcion WHERE id = :id")
+    suspend fun actualizarDescripcion(id: Long, descripcion: String)
+
+    @Query("DELETE FROM acciones_correctivas WHERE id = :id")
+    suspend fun eliminarPorId(id: Long)
 
     @Query("SELECT * FROM acciones_correctivas WHERE alertaId = :alertaId ORDER BY fechaHoraMillis DESC")
     fun observarPorAlerta(alertaId: Long): Flow<List<AccionCorrectiva>>

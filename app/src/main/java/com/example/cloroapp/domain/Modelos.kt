@@ -14,6 +14,9 @@ enum class Rol(val etiqueta: String) {
 
     /** Los rangos son configurables (respuesta 4); un operario no puede cambiarlos. */
     val puedeConfigurarRangos: Boolean get() = this != OPERARIO
+
+    /** Supervisores y jefatura pueden crear, editar y eliminar puntos de medición. */
+    val puedeGestionarPuntos: Boolean get() = this != OPERARIO
 }
 
 enum class EstadoCloro(val etiqueta: String) {

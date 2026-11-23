@@ -29,8 +29,10 @@ import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -41,6 +43,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -59,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.cloroapp.data.AccionCorrectiva
 import com.example.cloroapp.data.ImagenUtils
 import com.example.cloroapp.data.Usuario
 import com.example.cloroapp.domain.EstadoAlerta
@@ -427,12 +431,43 @@ fun AlertaDetalleScreen(
                 val bitmapGuardado = remember(accion.fotoRuta) {
                     ImagenUtils.cargarBitmapDesdeRuta(accion.fotoRuta)
                 }
+                var mostrarEditar by remember { mutableStateOf(false) }
+                var mostrarEliminar by remember { mutableStateOf(false) }
+
                 Card(
                     modifier = Modifier.fillMaxWidth(),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
                 ) {
                     Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(text = accion.descripcion, style = MaterialTheme.typography.bodyMedium)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Text(
+                                text = accion.descripcion,
+                                style = MaterialTheme.typography.bodyMedium,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (!cerrada && usuario.rol.puedeRegistrarMediciones) {
+                                Row {
+                                    IconButton(onClick = { mostrarEditar = true }) {
+                                        Icon(
+                                            Icons.Filled.Edit,
+                                            contentDescription = "Editar acción correctiva",
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                    }
+                                    IconButton(onClick = { mostrarEliminar = true }) {
+                                        Icon(
+                                            Icons.Filled.Delete,
+                                            contentDescription = "Eliminar acción correctiva",
+                                            tint = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Text(
                             text = "${accion.responsable} · ${Formato.fechaHora(accion.fechaHoraMillis)} · " +
                                 accion.estadoResolucion.etiqueta,
@@ -459,9 +494,91 @@ fun AlertaDetalleScreen(
                         }
                     }
                 }
+
+                if (mostrarEditar) {
+                    DialogoEditarAccion(
+                        accion = accion,
+                        onGuardar = { nuevaDescripcion ->
+                            vm.editarAccion(accion.id, nuevaDescripcion)
+                            mostrarEditar = false
+                        },
+                        onCerrar = { mostrarEditar = false }
+                    )
+                }
+
+                if (mostrarEliminar) {
+                    AlertDialog(
+                        onDismissRequest = { mostrarEliminar = false },
+                        title = { Text("¿Eliminar acción correctiva?") },
+                        text = {
+                            Text("Se eliminará la acción correctiva del servidor y de la base de datos local.")
+                        },
+                        confirmButton = {
+                            TextButton(
+                                onClick = {
+                                    mostrarEliminar = false
+                                    vm.eliminarAccion(accion.id)
+                                }
+                            ) {
+                                Text("Eliminar", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
+                            }
+                        },
+                        dismissButton = {
+                            TextButton(onClick = { mostrarEliminar = false }) {
+                                Text("Cancelar")
+                            }
+                        }
+                    )
+                }
             }
         }
     }
+}
+
+@Composable
+private fun DialogoEditarAccion(
+    accion: AccionCorrectiva,
+    onGuardar: (String) -> Unit,
+    onCerrar: () -> Unit
+) {
+    var texto by remember(accion) { mutableStateOf(accion.descripcion) }
+    val error = remember(texto) { ValidadorFormularios.validarAccionCorrectiva(texto) }
+
+    AlertDialog(
+        onDismissRequest = onCerrar,
+        title = { Text("Editar acción correctiva") },
+        text = {
+            OutlinedTextField(
+                value = texto,
+                onValueChange = { texto = it.take(ValidadorFormularios.MAX_CARACTERES_ACCION) },
+                label = { Text("Descripción de la acción") },
+                isError = error != null,
+                supportingText = {
+                    Text(
+                        text = error
+                            ?: "Mínimo ${ValidadorFormularios.MIN_CARACTERES_ACCION} caracteres (${texto.trim().length}/${ValidadorFormularios.MAX_CARACTERES_ACCION})",
+                        color = if (error != null) MaterialTheme.colorScheme.error
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            TextButton(
+                enabled = error == null,
+                onClick = { onGuardar(texto.trim()) }
+            ) {
+                Text("Guardar")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onCerrar) {
+                Text("Cancelar")
+            }
+        }
+    )
 }
 
 /** Las acciones correctivas difieren según el tipo de desviación (respuesta 5). */
