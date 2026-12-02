@@ -3,6 +3,7 @@ package com.example.cloroapp.data
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
+import android.util.Log
 import androidx.room.withTransaction
 import com.example.cloroapp.data.remote.AccionCorrectivaDto
 import com.example.cloroapp.data.remote.AlertaDto
@@ -39,6 +40,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import retrofit2.HttpException
 import java.util.Calendar
 
 sealed interface ResultadoSync {
@@ -169,8 +171,9 @@ class CloroRepository(
         val granja = db.granjaDao().obtenerPorId(granjaId)
             ?: return "La granja seleccionada no existe."
 
+        var sincronizado = false
         if (hayConexion()) {
-            try {
+            sincronizado = try {
                 api.crearPunto(
                     PuntoDto(
                         codigo = codigoLimpio,
@@ -181,10 +184,15 @@ class CloroRepository(
                         tipo = tipo.name
                     )
                 )
+                true
             } catch (e: CancellationException) {
                 throw e
-            } catch (_: Exception) {
-                // Se guarda igualmente en Room para mantener operatividad local.
+            } catch (e: HttpException) {
+                Log.w("CloroRepository", "Fallo al crear punto $codigoLimpio en backend (HTTP ${e.code()}): ${e.message}", e)
+                e.code() == 409
+            } catch (e: Exception) {
+                Log.w("CloroRepository", "Fallo al crear punto $codigoLimpio en backend: ${e.message}", e)
+                false
             }
         }
 
@@ -194,7 +202,8 @@ class CloroRepository(
                 galpon = galponLimpio,
                 codigo = codigoLimpio,
                 ubicacion = ubicacionLimpia,
-                tipo = tipo
+                tipo = tipo,
+                sincronizado = sincronizado
             )
         )
         return if (id == -1L) "No se pudo guardar el punto de medición." else null
@@ -223,24 +232,19 @@ class CloroRepository(
             tipo = tipo
         )
 
-        if (hayConexion()) {
-            try {
-                api.actualizarPunto(
-                    actual.codigo,
-                    PuntoDto(
-                        codigo = actual.codigo,
-                        granja = granja?.nombre ?: "",
-                        ubicacionGranja = granja?.ubicacion ?: "",
-                        galpon = actualizado.galpon,
-                        ubicacion = actualizado.ubicacion,
-                        tipo = actualizado.tipo.name,
-                        id = actual.id
-                    )
+        intentarEnBackend("actualizar punto ${actual.codigo}") {
+            api.actualizarPunto(
+                actual.codigo,
+                PuntoDto(
+                    codigo = actual.codigo,
+                    granja = granja?.nombre ?: "",
+                    ubicacionGranja = granja?.ubicacion ?: "",
+                    galpon = actualizado.galpon,
+                    ubicacion = actualizado.ubicacion,
+                    tipo = actualizado.tipo.name,
+                    id = actual.id
                 )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+            )
         }
 
         db.puntoMedicionDao().actualizar(actualizado)
@@ -256,13 +260,8 @@ class CloroRepository(
         val actual = db.puntoMedicionDao().obtenerPorId(puntoId)
             ?: return "El punto de medición no existe."
 
-        if (hayConexion()) {
-            try {
-                api.eliminarPunto(actual.codigo)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+        intentarEnBackend("eliminar punto ${actual.codigo}") {
+            api.eliminarPunto(actual.codigo)
         }
 
         db.puntoMedicionDao().eliminarPorId(puntoId)
@@ -322,14 +321,10 @@ class CloroRepository(
 
     /** Elimina una medición en el microservicio ms-monitoreo (DELETE) y la borra del DAO local. */
     suspend fun eliminarMedicion(medicionId: Long): String? {
-        db.nivelCloroDao().obtenerPorId(medicionId) ?: return "La medición no existe."
-        if (hayConexion()) {
-            try {
-                api.eliminarMedicion(medicionId)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+        val medicion = db.nivelCloroDao().obtenerPorId(medicionId) ?: return "La medición no existe."
+        val idRemoto = medicion.remoteId ?: medicionId
+        intentarEnBackend("eliminar medición $idRemoto") {
+            api.eliminarMedicion(idRemoto)
         }
         db.nivelCloroDao().eliminarPorId(medicionId)
         return null
@@ -358,15 +353,12 @@ class CloroRepository(
                     fechaHoraMillis = nivel.fechaHoraMillis
                 )
                 val creada = nueva.copy(id = dao.insertar(nueva))
-                if (hayConexion()) {
-                    try {
-                        alertasApi.crearAlerta(creada.toDto(punto.codigo))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                    }
+                var remoteId: Long? = null
+                intentarEnBackend("crear alerta ${creada.id}") {
+                    val remota = alertasApi.crearAlerta(creada.toDto(punto.codigo))
+                    remoteId = remota.id.idRemotoValido()?.also { dao.actualizarRemoteId(creada.id, it) }
                 }
-                creada
+                creada.copy(remoteId = remoteId)
             }
 
             clasificacion.estado == EstadoCloro.CRITICO && existente.severidad != EstadoCloro.CRITICO -> {
@@ -377,13 +369,9 @@ class CloroRepository(
                     valorPpm = nivel.valorPpm
                 )
                 dao.actualizar(elevada)
-                if (hayConexion()) {
-                    try {
-                        alertasApi.actualizarAlerta(elevada.id, elevada.toDto(punto.codigo))
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (_: Exception) {
-                    }
+                val idRemoto = elevada.remoteId ?: elevada.id
+                intentarEnBackend("actualizar alerta $idRemoto") {
+                    alertasApi.actualizarAlerta(idRemoto, elevada.toDto(punto.codigo))
                 }
                 elevada
             }
@@ -440,36 +428,28 @@ class CloroRepository(
             )
         )
         val punto = db.puntoMedicionDao().obtenerPorId(alerta.puntoMedicionId)
+        val alertaRemotaId = alerta.remoteId ?: alerta.id
         if (alerta.estado == EstadoAlerta.ABIERTA) {
             val enGestion = alerta.copy(estado = EstadoAlerta.EN_GESTION)
             db.alertaDao().actualizar(enGestion)
-            if (hayConexion()) {
-                try {
-                    alertasApi.actualizarAlerta(enGestion.id, enGestion.toDto(punto?.codigo ?: ""))
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (_: Exception) {
-                }
+            intentarEnBackend("actualizar alerta $alertaRemotaId a EN_GESTION") {
+                alertasApi.actualizarAlerta(alertaRemotaId, enGestion.toDto(punto?.codigo ?: ""))
             }
         }
-        if (hayConexion()) {
-            try {
-                alertasApi.crearAccion(
-                    AccionCorrectivaDto(
-                        id = accionId,
-                        alertaId = alerta.id,
-                        codigoPunto = punto?.codigo ?: "",
-                        descripcion = texto,
-                        responsable = usuario.nombre,
-                        fechaHoraMillis = ahora,
-                        estadoResolucion = EstadoResolucion.REGISTRADA.name,
-                        fotoRuta = fotoRuta
-                    )
+        intentarEnBackend("crear acción correctiva $accionId") {
+            val remota = alertasApi.crearAccion(
+                AccionCorrectivaDto(
+                    id = null,
+                    alertaId = alertaRemotaId,
+                    codigoPunto = punto?.codigo ?: "",
+                    descripcion = texto,
+                    responsable = usuario.nombre,
+                    fechaHoraMillis = ahora,
+                    estadoResolucion = EstadoResolucion.REGISTRADA.aEstadoBackend(),
+                    fotoRuta = fotoRuta
                 )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+            )
+            remota.id.idRemotoValido()?.let { db.accionCorrectivaDao().actualizarRemoteId(accionId, it) }
         }
         return null
     }
@@ -492,26 +472,23 @@ class CloroRepository(
         }
         val punto = db.puntoMedicionDao().obtenerPorId(accion.puntoMedicionId)
         val actualizada = accion.copy(descripcion = texto)
+        val idRemoto = accion.remoteId ?: accion.id
+        val alertaRemotaId = alerta?.remoteId ?: accion.alertaId
 
-        if (hayConexion()) {
-            try {
-                alertasApi.actualizarAccion(
-                    accion.id,
-                    AccionCorrectivaDto(
-                        id = accion.id,
-                        alertaId = accion.alertaId,
-                        codigoPunto = punto?.codigo ?: "",
-                        descripcion = texto,
-                        responsable = accion.responsable,
-                        fechaHoraMillis = accion.fechaHoraMillis,
-                        estadoResolucion = accion.estadoResolucion.name,
-                        fotoRuta = accion.fotoRuta
-                    )
+        intentarEnBackend("actualizar acción correctiva $idRemoto") {
+            alertasApi.actualizarAccion(
+                idRemoto,
+                AccionCorrectivaDto(
+                    id = idRemoto,
+                    alertaId = alertaRemotaId,
+                    codigoPunto = punto?.codigo ?: "",
+                    descripcion = texto,
+                    responsable = accion.responsable,
+                    fechaHoraMillis = accion.fechaHoraMillis,
+                    estadoResolucion = accion.estadoResolucion.aEstadoBackend(),
+                    fotoRuta = accion.fotoRuta
                 )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+            )
         }
 
         db.accionCorrectivaDao().actualizar(actualizada)
@@ -531,13 +508,9 @@ class CloroRepository(
             return "No se pueden eliminar acciones de una alerta cerrada."
         }
 
-        if (hayConexion()) {
-            try {
-                alertasApi.eliminarAccion(accion.id)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+        val idRemoto = accion.remoteId ?: accion.id
+        intentarEnBackend("eliminar acción correctiva $idRemoto") {
+            alertasApi.eliminarAccion(idRemoto)
         }
 
         db.accionCorrectivaDao().eliminarPorId(accionId)
@@ -574,20 +547,16 @@ class CloroRepository(
         db.accionCorrectivaDao().validarTodas(alertaId)
         db.alertaDao().actualizar(cerrada)
 
-        if (hayConexion()) {
+        val idRemoto = cerrada.remoteId ?: cerrada.id
+        intentarEnBackend("cerrar alerta $idRemoto") {
             val punto = db.puntoMedicionDao().obtenerPorId(alerta.puntoMedicionId)
-            try {
-                alertasApi.cerrarAlerta(cerrada.id, cerrada.toDto(punto?.codigo ?: ""))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-            }
+            alertasApi.cerrarAlerta(idRemoto, cerrada.toDto(punto?.codigo ?: ""))
         }
         return null
     }
 
     private fun Alerta.toDto(codigoPunto: String): AlertaDto = AlertaDto(
-        id = id,
+        id = remoteId ?: id,
         codigoPunto = codigoPunto,
         tipo = tipo.name,
         severidad = severidad.name,
@@ -601,32 +570,50 @@ class CloroRepository(
     // ---------------------------------------------------------------- Sincronización con la API
 
     /**
-     * Envía los controles pendientes y descarga puntos, últimas mediciones y alertas desde Spring Boot.
+     * Envía los puntos y controles pendientes y descarga catálogo, últimas mediciones,
+     * alertas y acciones correctivas desde Spring Boot.
      * Sin conexión no hace nada: la app sigue mostrando los datos guardados localmente (respuesta 12).
      */
     suspend fun sincronizar(): ResultadoSync = mutexSync.withLock {
         if (!hayConexion()) return@withLock ResultadoSync.SinConexion
         try {
+            enviarPuntosPendientes()
             val enviadas = enviarPendientes()
             sincronizarCatalogo()
 
             val rangos = prefs.rangos.first()
             var nuevas = 0
+            val medicionesAEvaluar = mutableListOf<Pair<PuntoMedicion, NivelCloro>>()
             for (dto in api.obtenerUltimasMediciones()) {
-                if (procesarMedicionRemota(dto, rangos)) nuevas++
+                val evaluable = procesarMedicionRemota(dto, rangos)
+                if (evaluable.insertada) nuevas++
+                if (evaluable.ultimaParaEvaluar != null) {
+                    medicionesAEvaluar += evaluable.ultimaParaEvaluar
+                }
             }
             sincronizarAlertasRemotas()
+            for ((punto, ultima) in medicionesAEvaluar) {
+                evaluarAlerta(punto, ultima, ClasificadorCloro.clasificar(ultima.valorPpm, rangos))
+            }
+            sincronizarAccionesRemotas()
             prefs.guardarUltimaSincronizacion(System.currentTimeMillis())
             ResultadoSync.Exito(nuevas, enviadas)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.w("CloroRepository", "Fallo al sincronizar con backend: ${e.message}", e)
             ResultadoSync.Error(e.message ?: "Error de comunicación con el servidor")
         }
     }
 
-    private suspend fun procesarMedicionRemota(dto: MedicionDto, rangos: RangosCloro): Boolean {
-        val punto = db.puntoMedicionDao().obtenerPorCodigo(dto.codigoPunto) ?: return false
+    private data class ResultadoMedicionRemota(
+        val insertada: Boolean,
+        val ultimaParaEvaluar: Pair<PuntoMedicion, NivelCloro>? = null
+    )
+
+    private suspend fun procesarMedicionRemota(dto: MedicionDto, rangos: RangosCloro): ResultadoMedicionRemota {
+        val punto = db.puntoMedicionDao().obtenerPorCodigo(dto.codigoPunto)
+            ?: return ResultadoMedicionRemota(insertada = false)
         val valor = ClasificadorCloro.redondear(dto.valorPpm)
         val clasificacion = ClasificadorCloro.clasificar(valor, rangos)
 
@@ -639,16 +626,18 @@ class CloroRepository(
                 registradoPor = dto.registradoPor?.takeIf { it.isNotBlank() } ?: "Sistema de monitoreo",
                 origen = OrigenMedicion.API,
                 sincronizado = true,
-                observacion = dto.observacion?.takeIf { it.isNotBlank() }
+                observacion = dto.observacion?.takeIf { it.isNotBlank() },
+                remoteId = dto.id.idRemotoValido()
             )
         )
 
-        // Solo se evalúa la alerta si esta es la medición más reciente del punto (no una anterior a un control manual).
         val ultima = db.nivelCloroDao().obtenerUltima(punto.id)
-        if (ultima != null && ultima.fechaHoraMillis == dto.fechaHoraMillis) {
-            evaluarAlerta(punto, ultima, ClasificadorCloro.clasificar(ultima.valorPpm, rangos))
+        val paraEvaluar = if (ultima != null && ultima.fechaHoraMillis == dto.fechaHoraMillis) {
+            punto to ultima
+        } else {
+            null
         }
-        return id != -1L
+        return ResultadoMedicionRemota(insertada = id != -1L, ultimaParaEvaluar = paraEvaluar)
     }
 
     private suspend fun sincronizarCatalogo() {
@@ -669,19 +658,22 @@ class CloroRepository(
                         galpon = dto.galpon,
                         codigo = dto.codigo,
                         ubicacion = dto.ubicacion,
-                        tipo = tipoRemoto
+                        tipo = tipoRemoto,
+                        sincronizado = true
                     )
                 )
             } else if (
                 existente.galpon != dto.galpon ||
                 existente.ubicacion != dto.ubicacion ||
-                existente.tipo != tipoRemoto
+                existente.tipo != tipoRemoto ||
+                !existente.sincronizado
             ) {
                 puntoDao.actualizar(
                     existente.copy(
                         galpon = dto.galpon,
                         ubicacion = dto.ubicacion,
-                        tipo = tipoRemoto
+                        tipo = tipoRemoto,
+                        sincronizado = true
                     )
                 )
             }
@@ -689,26 +681,32 @@ class CloroRepository(
     }
 
     private suspend fun sincronizarAlertasRemotas() {
-        val remotas = try {
-            alertasApi.obtenerAlertas()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return
-        }
         val puntoDao = db.puntoMedicionDao()
         val nivelDao = db.nivelCloroDao()
         val alertaDao = db.alertaDao()
 
-        for (dto in remotas) {
+        for (localSinSync in alertaDao.obtenerSinSincronizar()) {
+            val punto = puntoDao.obtenerPorId(localSinSync.puntoMedicionId) ?: continue
+            val remota = alertasApi.crearAlerta(localSinSync.toDto(punto.codigo))
+            val idRemoto = remota.id.idRemotoValido() ?: continue
+            alertaDao.actualizarRemoteId(localSinSync.id, idRemoto)
+            if (localSinSync.estado == EstadoAlerta.CERRADA) {
+                alertasApi.cerrarAlerta(idRemoto, localSinSync.copy(remoteId = idRemoto).toDto(punto.codigo))
+            }
+        }
+
+        for (dto in alertasApi.obtenerAlertas()) {
             val punto = puntoDao.obtenerPorCodigo(dto.codigoPunto) ?: continue
             val ultima = nivelDao.obtenerUltima(punto.id) ?: continue
             val tipo = runCatching { TipoDesviacion.valueOf(dto.tipo) }.getOrNull() ?: continue
             val severidad = runCatching { EstadoCloro.valueOf(dto.severidad) }.getOrNull() ?: continue
             val estado = runCatching { EstadoAlerta.valueOf(dto.estado) }.getOrDefault(EstadoAlerta.ABIERTA)
+            val idRemoto = dto.id.idRemotoValido()
 
-            val pendiente = alertaDao.obtenerPendienteDelPunto(punto.id)
-            if (pendiente == null && estado != EstadoAlerta.CERRADA) {
+            val existente = idRemoto?.let { alertaDao.obtenerPorRemoteId(it) }
+                ?: alertaDao.obtenerPendienteDelPunto(punto.id)
+
+            if (existente == null && estado != EstadoAlerta.CERRADA) {
                 alertaDao.insertar(
                     Alerta(
                         puntoMedicionId = punto.id,
@@ -719,17 +717,93 @@ class CloroRepository(
                         fechaHoraMillis = dto.fechaHoraMillis,
                         estado = estado,
                         cerradaPor = dto.cerradaPor,
-                        fechaCierreMillis = dto.fechaCierreMillis
+                        fechaCierreMillis = dto.fechaCierreMillis,
+                        remoteId = idRemoto
                     )
                 )
-            } else if (pendiente != null && estado == EstadoAlerta.CERRADA) {
-                alertaDao.actualizar(
-                    pendiente.copy(
-                        estado = EstadoAlerta.CERRADA,
-                        cerradaPor = dto.cerradaPor ?: pendiente.cerradaPor,
-                        fechaCierreMillis = dto.fechaCierreMillis ?: System.currentTimeMillis()
+            } else if (existente != null) {
+                if (existente.remoteId == null && idRemoto != null) {
+                    alertaDao.actualizarRemoteId(existente.id, idRemoto)
+                }
+                if (estado == EstadoAlerta.CERRADA && existente.estado != EstadoAlerta.CERRADA) {
+                    alertaDao.actualizar(
+                        existente.copy(
+                            estado = EstadoAlerta.CERRADA,
+                            cerradaPor = dto.cerradaPor ?: existente.cerradaPor,
+                            fechaCierreMillis = dto.fechaCierreMillis ?: System.currentTimeMillis(),
+                            remoteId = idRemoto ?: existente.remoteId
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    private suspend fun sincronizarAccionesRemotas() {
+        val alertaDao = db.alertaDao()
+        val puntoDao = db.puntoMedicionDao()
+        val accionDao = db.accionCorrectivaDao()
+
+        for (accion in accionDao.obtenerSinSincronizar()) {
+            val alerta = alertaDao.obtenerPorId(accion.alertaId) ?: continue
+            val alertaRemotaId = alerta.remoteId.idRemotoValido() ?: continue
+            val punto = puntoDao.obtenerPorId(accion.puntoMedicionId)
+            val remota = alertasApi.crearAccion(
+                AccionCorrectivaDto(
+                    id = null,
+                    alertaId = alertaRemotaId,
+                    codigoPunto = punto?.codigo ?: "",
+                    descripcion = accion.descripcion,
+                    responsable = accion.responsable,
+                    fechaHoraMillis = accion.fechaHoraMillis,
+                    estadoResolucion = accion.estadoResolucion.aEstadoBackend(),
+                    fotoRuta = accion.fotoRuta
+                )
+            )
+            remota.id.idRemotoValido()?.let { accionDao.actualizarRemoteId(accion.id, it) }
+        }
+
+        for (dto in alertasApi.obtenerAcciones()) {
+            val idRemoto = dto.id.idRemotoValido() ?: continue
+            if (accionDao.obtenerPorRemoteId(idRemoto) != null) continue
+            val alertaLocal = alertaDao.obtenerPorRemoteId(dto.alertaId) ?: continue
+            accionDao.insertar(
+                AccionCorrectiva(
+                    alertaId = alertaLocal.id,
+                    puntoMedicionId = alertaLocal.puntoMedicionId,
+                    nivelCloroId = alertaLocal.nivelCloroId,
+                    descripcion = dto.descripcion,
+                    responsable = dto.responsable,
+                    fechaHoraMillis = dto.fechaHoraMillis,
+                    estadoResolucion = estadoResolucionDesdeBackend(dto.estadoResolucion),
+                    fotoRuta = dto.fotoRuta,
+                    remoteId = idRemoto
+                )
+            )
+        }
+    }
+
+    private suspend fun enviarPuntosPendientes() {
+        for (punto in db.puntoMedicionDao().obtenerPendientes()) {
+            val granja = db.granjaDao().obtenerPorId(punto.granjaId) ?: continue
+            try {
+                api.crearPunto(
+                    PuntoDto(
+                        codigo = punto.codigo,
+                        granja = granja.nombre,
+                        ubicacionGranja = granja.ubicacion,
+                        galpon = punto.galpon,
+                        ubicacion = punto.ubicacion,
+                        tipo = punto.tipo.name
                     )
                 )
+                db.puntoMedicionDao().marcarSincronizado(punto.id)
+            } catch (e: HttpException) {
+                if (e.code() == 409) {
+                    db.puntoMedicionDao().marcarSincronizado(punto.id)
+                } else {
+                    throw e
+                }
             }
         }
     }
@@ -738,17 +812,18 @@ class CloroRepository(
         var enviadas = 0
         for (nivel in db.nivelCloroDao().obtenerPendientes()) {
             val punto = db.puntoMedicionDao().obtenerPorId(nivel.puntoMedicionId) ?: continue
-            api.enviarMedicion(
+            val respuesta = api.enviarMedicion(
                 MedicionDto(
                     codigoPunto = punto.codigo,
                     valorPpm = nivel.valorPpm,
                     fechaHoraMillis = nivel.fechaHoraMillis,
-                    id = nivel.id,
+                    id = nivel.remoteId,
                     observacion = nivel.observacion,
                     registradoPor = nivel.registradoPor
                 )
             )
             db.nivelCloroDao().marcarSincronizada(nivel.id)
+            respuesta.id.idRemotoValido()?.let { db.nivelCloroDao().actualizarRemoteId(nivel.id, it) }
             enviadas++
         }
         return enviadas
@@ -758,14 +833,44 @@ class CloroRepository(
         mutexSync.withLock {
             if (!hayConexion()) return@withLock
             try {
+                enviarPuntosPendientes()
                 enviarPendientes()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                // Queda pendiente de sincronización y se reintentará en la próxima actualización.
+                Log.w("CloroRepository", "Fallo al enviar pendientes al backend: ${e.message}", e)
             }
         }
     }
+
+    private suspend inline fun intentarEnBackend(
+        operacion: String,
+        crossinline bloque: suspend () -> Unit
+    ): Boolean {
+        if (!hayConexion()) return false
+        return try {
+            bloque()
+            true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.w("CloroRepository", "Fallo al $operacion en backend: ${e.message}", e)
+            false
+        }
+    }
+
+    private fun Long?.idRemotoValido(): Long? = this?.takeIf { it > 0L }
+
+    private fun EstadoResolucion.aEstadoBackend(): String = when (this) {
+        EstadoResolucion.REGISTRADA -> "REGISTRADA"
+        EstadoResolucion.VALIDADA -> "VERIFICADA"
+    }
+
+    private fun estadoResolucionDesdeBackend(valor: String): EstadoResolucion =
+        when (valor.trim().uppercase()) {
+            "VERIFICADA", "VALIDADA" -> EstadoResolucion.VALIDADA
+            else -> EstadoResolucion.REGISTRADA
+        }
 
     private suspend fun hayConexion(): Boolean = when {
         prefs.simularSinConexion.first() -> false

@@ -28,5 +28,6 @@ data class PuntoMedicion(
     val galpon: String,
     val codigo: String,
     val ubicacion: String,
-    val tipo: TipoPunto
+    val tipo: TipoPunto,
+    val sincronizado: Boolean = true
 )

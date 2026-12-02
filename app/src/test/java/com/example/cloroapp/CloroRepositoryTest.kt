@@ -157,6 +157,8 @@ class CloroRepositoryTest {
         every { prefs.simularSinConexion } returns flowOf(false)
         every { prefs.sesionUsuarioId } returns flowOf(null)
         every { nivelDao.observarCantidadPendientes() } returns flowOf(0)
+        coEvery { alertaDao.obtenerPorRemoteId(any()) } returns null
+        coEvery { accionDao.obtenerPorRemoteId(any()) } returns null
 
         repo = CloroRepository(
             context = context,
@@ -483,5 +485,138 @@ class CloroRepositoryTest {
         assertEquals(EstadoResolucion.REGISTRADA.name, AccionCorrectivaDto(alertaId = 1L, descripcion = "OK", responsable = "Op", fechaHoraMillis = 1L).estadoResolucion)
         assertNotNull(ApiFactory.crearServicio())
         assertNotNull(ApiFactory.crearServicioAlertas())
+    }
+
+    @Test
+    fun sincronizaIdsRemotos_enAlertasAccionesMedicionesYPuntosOffline() = runTest {
+        coEvery { usuarioDao.obtenerPorCorreo(supervisor.correo) } returns supervisor
+        repo.iniciarSesion(supervisor.correo, "cloro123")
+
+        // 1) Alerta creada localmente guarda el ID asignado por ms-alertas
+        coEvery { puntoDao.obtenerPorId(100L) } returns puntoMel01
+        coEvery { usuarioDao.contarAsignacion(supervisor.id, 10L) } returns 1
+        coEvery { granjaDao.obtenerPorId(10L) } returns granjaMelipilla
+        coEvery { nivelDao.insertar(any()) } returns 510L
+        coEvery { nivelDao.obtenerPorId(510L) } returns null
+        coEvery { alertaDao.obtenerPendienteDelPunto(100L) } returns null
+        coEvery { alertaDao.insertar(any()) } returns 1L
+        coEvery { alertasApi.crearAlerta(any()) } returns AlertaDto(
+            id = 42L,
+            codigoPunto = "MEL-01",
+            tipo = "INSUFICIENTE",
+            severidad = "CRITICO",
+            valorPpm = 1.5,
+            fechaHoraMillis = 1000L
+        )
+        coEvery { nivelDao.obtenerPendientes() } returns emptyList()
+
+        repo.registrarMedicionManual(100L, 1.5, "Bajo cloro")
+        coVerify { alertaDao.actualizarRemoteId(1L, 42L) }
+
+        // 2) Acción correctiva y cierre usan el remoteId (42L) de la alerta y guardan el remoteId (77L) de la acción
+        val alertaConRemoteId = Alerta(
+            id = 1L,
+            puntoMedicionId = 100L,
+            nivelCloroId = 510L,
+            tipo = TipoDesviacion.INSUFICIENTE,
+            severidad = EstadoCloro.CRITICO,
+            valorPpm = 1.5,
+            fechaHoraMillis = 1000L,
+            estado = EstadoAlerta.ABIERTA,
+            remoteId = 42L
+        )
+        coEvery { alertaDao.obtenerPorId(1L) } returns alertaConRemoteId
+        coEvery { accionDao.insertar(any()) } returns 5L
+        coEvery { alertasApi.crearAccion(any()) } returns AccionCorrectivaDto(
+            id = 77L,
+            alertaId = 42L,
+            codigoPunto = "MEL-01",
+            descripcion = "Se calibró la bomba dosificadora en terreno.",
+            responsable = supervisor.nombre,
+            fechaHoraMillis = 2000L
+        )
+
+        assertNull(repo.registrarAccionCorrectiva(1L, "Se calibró la bomba dosificadora en terreno."))
+        coVerify { alertasApi.actualizarAlerta(eq(42L), any()) }
+        coVerify {
+            alertasApi.crearAccion(match { it.id == null && it.alertaId == 42L && it.estadoResolucion == "REGISTRADA" })
+        }
+        coVerify { accionDao.actualizarRemoteId(5L, 77L) }
+
+        val accionConRemoteId = AccionCorrectiva(
+            id = 5L,
+            alertaId = 1L,
+            puntoMedicionId = 100L,
+            nivelCloroId = 510L,
+            descripcion = "Se calibró la bomba dosificadora en terreno.",
+            responsable = supervisor.nombre,
+            fechaHoraMillis = 2000L,
+            remoteId = 77L
+        )
+        coEvery { accionDao.obtenerPorId(5L) } returns accionConRemoteId
+        assertNull(repo.actualizarAccionCorrectiva(5L, "Se calibró y verificó la bomba dosificadora."))
+        coVerify { alertasApi.actualizarAccion(eq(77L), match { it.id == 77L && it.alertaId == 42L }) }
+
+        assertNull(repo.eliminarAccionCorrectiva(5L))
+        coVerify { alertasApi.eliminarAccion(77L) }
+
+        coEvery { accionDao.obtenerFechaUltimaAccion(1L) } returns 2000L
+        coEvery { nivelDao.obtenerUltima(100L) } returns NivelCloro(
+            id = 511L,
+            puntoMedicionId = 100L,
+            valorPpm = 4.0,
+            fechaHoraMillis = 3000L,
+            estado = EstadoCloro.NORMAL,
+            registradoPor = supervisor.nombre
+        )
+        assertNull(repo.cerrarAlerta(1L))
+        coVerify { alertasApi.cerrarAlerta(eq(42L), any()) }
+
+        // 3) Sincronización envía puntos pendientes antes de mediciones, guarda remoteId de medición y descarga acciones
+        val puntoOffline = puntoMel01.copy(id = 200L, codigo = "MEL-09", sincronizado = false)
+        val medicionPendiente = NivelCloro(
+            id = 610L,
+            puntoMedicionId = 200L,
+            valorPpm = 3.8,
+            fechaHoraMillis = 4000L,
+            estado = EstadoCloro.NORMAL,
+            registradoPor = supervisor.nombre,
+            sincronizado = false
+        )
+        coEvery { puntoDao.obtenerPendientes() } returns listOf(puntoOffline)
+        coEvery { puntoDao.obtenerPorId(200L) } returns puntoOffline
+        coEvery { nivelDao.obtenerPendientes() } returns listOf(medicionPendiente)
+        coEvery { api.enviarMedicion(any()) } returns MedicionDto("MEL-09", 3.8, 4000L, id = 99L)
+        coEvery { api.obtenerPuntos() } returns emptyList()
+        coEvery { api.obtenerUltimasMediciones() } returns emptyList()
+        coEvery { alertasApi.obtenerAlertas() } returns emptyList()
+        coEvery { alertaDao.obtenerPorRemoteId(42L) } returns alertaConRemoteId
+        coEvery { alertasApi.obtenerAcciones() } returns listOf(
+            AccionCorrectivaDto(
+                id = 88L,
+                alertaId = 42L,
+                codigoPunto = "MEL-01",
+                descripcion = "Acción remota aplicada",
+                responsable = "Operario 1",
+                fechaHoraMillis = 5000L,
+                estadoResolucion = "APLICADA"
+            )
+        )
+
+        val syncRes = repo.sincronizar()
+        assertEquals(ResultadoSync.Exito(nuevas = 0, enviadas = 1), syncRes)
+        coVerify { api.crearPunto(match { it.codigo == "MEL-09" }) }
+        coVerify { puntoDao.marcarSincronizado(200L) }
+        coVerify { nivelDao.actualizarRemoteId(610L, 99L) }
+        coVerify {
+            accionDao.insertar(match { it.remoteId == 88L && it.alertaId == 1L && it.estadoResolucion == EstadoResolucion.REGISTRADA })
+        }
+
+        // 4) Error en ms-alertas durante sincronizar() se reporta como ResultadoSync.Error
+        coEvery { puntoDao.obtenerPendientes() } returns emptyList()
+        coEvery { nivelDao.obtenerPendientes() } returns emptyList()
+        coEvery { alertasApi.obtenerAlertas() } throws IOException("ms-alertas no disponible")
+        val syncErr = repo.sincronizar()
+        assertTrue(syncErr is ResultadoSync.Error)
     }
 }

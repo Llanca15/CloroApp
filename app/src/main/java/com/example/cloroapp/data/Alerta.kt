@@ -40,5 +40,6 @@ data class Alerta(
     val fechaHoraMillis: Long,
     val estado: EstadoAlerta = EstadoAlerta.ABIERTA,
     val cerradaPor: String? = null,
-    val fechaCierreMillis: Long? = null
+    val fechaCierreMillis: Long? = null,
+    val remoteId: Long? = null
 )

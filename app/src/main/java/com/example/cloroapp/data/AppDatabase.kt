@@ -15,8 +15,8 @@ import androidx.room.RoomDatabase
         Alerta::class,
         AccionCorrectiva::class
     ],
-    // Versión 4: rutas de archivos de fotos (fotoRuta) en SQLite para persistencia nativa con FileProvider.
-    version = 4,
+    // Versión 5: remoteId para sincronización consistente con backend y estado sincronizado en puntos.
+    version = 5,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {

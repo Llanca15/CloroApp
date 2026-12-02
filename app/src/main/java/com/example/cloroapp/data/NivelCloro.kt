@@ -37,5 +37,6 @@ data class NivelCloro(
     val origen: OrigenMedicion = OrigenMedicion.MANUAL,
     val sincronizado: Boolean = false,
     val observacion: String? = null,
-    val fotoRuta: String? = null
+    val fotoRuta: String? = null,
+    val remoteId: Long? = null
 )

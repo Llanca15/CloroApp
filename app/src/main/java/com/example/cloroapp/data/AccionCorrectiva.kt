@@ -28,5 +28,6 @@ data class AccionCorrectiva(
     val responsable: String,
     val fechaHoraMillis: Long,
     val estadoResolucion: EstadoResolucion = EstadoResolucion.REGISTRADA,
-    val fotoRuta: String? = null
+    val fotoRuta: String? = null,
+    val remoteId: Long? = null
 )

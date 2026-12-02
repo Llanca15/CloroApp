@@ -72,6 +72,12 @@ interface PuntoMedicionDao {
     @Query("DELETE FROM puntos_medicion WHERE id = :id")
     suspend fun eliminarPorId(id: Long)
 
+    @Query("SELECT * FROM puntos_medicion WHERE sincronizado = 0 ORDER BY id")
+    suspend fun obtenerPendientes(): List<PuntoMedicion>
+
+    @Query("UPDATE puntos_medicion SET sincronizado = 1 WHERE id = :id")
+    suspend fun marcarSincronizado(id: Long)
+
     /** Puntos visibles para el usuario (todos para la jefatura; solo los de sus granjas para los demás). */
     @Query(
         """SELECT p.id AS puntoId, p.codigo AS codigo, p.galpon AS galpon, p.tipo AS tipo,
@@ -140,6 +146,9 @@ interface NivelCloroDao {
     @Query("UPDATE niveles_cloro SET sincronizado = 1 WHERE id = :id")
     suspend fun marcarSincronizada(id: Long)
 
+    @Query("UPDATE niveles_cloro SET remoteId = :remoteId WHERE id = :id")
+    suspend fun actualizarRemoteId(id: Long, remoteId: Long)
+
     @Query("DELETE FROM niveles_cloro WHERE id = :id")
     suspend fun eliminarPorId(id: Long)
 
@@ -179,6 +188,15 @@ interface AlertaDao {
 
     @Query("DELETE FROM alertas WHERE id = :id")
     suspend fun eliminarPorId(id: Long)
+
+    @Query("SELECT * FROM alertas WHERE remoteId = :remoteId LIMIT 1")
+    suspend fun obtenerPorRemoteId(remoteId: Long): Alerta?
+
+    @Query("SELECT * FROM alertas WHERE remoteId IS NULL ORDER BY fechaHoraMillis")
+    suspend fun obtenerSinSincronizar(): List<Alerta>
+
+    @Query("UPDATE alertas SET remoteId = :remoteId WHERE id = :id")
+    suspend fun actualizarRemoteId(id: Long, remoteId: Long)
 
     /** Solo hay una alerta pendiente por punto: las nuevas desviaciones se suman a ella. */
     @Query(
@@ -236,6 +254,15 @@ interface AccionCorrectivaDao {
 
     @Query("DELETE FROM acciones_correctivas WHERE id = :id")
     suspend fun eliminarPorId(id: Long)
+
+    @Query("SELECT * FROM acciones_correctivas WHERE remoteId = :remoteId LIMIT 1")
+    suspend fun obtenerPorRemoteId(remoteId: Long): AccionCorrectiva?
+
+    @Query("SELECT * FROM acciones_correctivas WHERE remoteId IS NULL ORDER BY fechaHoraMillis")
+    suspend fun obtenerSinSincronizar(): List<AccionCorrectiva>
+
+    @Query("UPDATE acciones_correctivas SET remoteId = :remoteId WHERE id = :id")
+    suspend fun actualizarRemoteId(id: Long, remoteId: Long)
 
     @Query("SELECT * FROM acciones_correctivas WHERE alertaId = :alertaId ORDER BY fechaHoraMillis DESC")
     fun observarPorAlerta(alertaId: Long): Flow<List<AccionCorrectiva>>
