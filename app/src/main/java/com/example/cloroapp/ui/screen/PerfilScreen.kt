@@ -88,6 +88,7 @@ fun PerfilScreen(usuario: Usuario, sesionVm: SesionViewModel) {
             Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(usuario.nombre, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                 Text("${usuario.rol.etiqueta} · ${usuario.correo}", style = MaterialTheme.typography.bodyMedium)
+                Text(usuario.rol.descripcion, style = MaterialTheme.typography.bodySmall)
                 Text(
                     text = if (granjas.isEmpty()) "Sin granjas asignadas"
                     else "Granjas: " + granjas.joinToString(", ") { it.nombre },

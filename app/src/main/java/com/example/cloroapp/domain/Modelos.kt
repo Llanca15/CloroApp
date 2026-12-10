@@ -1,22 +1,55 @@
 package com.example.cloroapp.domain
 
+/**
+ * Clase base de los perfiles de usuario. Por defecto no concede ningún permiso:
+ * cada subclase sobrescribe solo lo que le corresponde (herencia y polimorfismo).
+ */
+abstract class PerfilUsuario {
+    open val puedeRegistrarMediciones: Boolean = false
+    open val puedeCerrarAlertas: Boolean = false
+    open val puedeConfigurarRangos: Boolean = false
+    open val puedeGestionarPuntos: Boolean = false
+
+    /** Cada perfil está obligado a explicar qué hace. */
+    abstract fun descripcion(): String
+}
+
+/** Registra controles y acciones correctivas en terreno. */
+open class PerfilOperario : PerfilUsuario() {
+    override val puedeRegistrarMediciones: Boolean = true
+
+    override fun descripcion(): String = "Registra controles de cloro y acciones correctivas."
+}
+
+/** Hereda del operario y además gestiona puntos, rangos y cierra alertas (respuestas 21 y 22). */
+class PerfilSupervisor : PerfilOperario() {
+    override val puedeCerrarAlertas: Boolean = true
+    override val puedeConfigurarRangos: Boolean = true
+    override val puedeGestionarPuntos: Boolean = true
+
+    override fun descripcion(): String = "Registra controles, gestiona puntos y cierra alertas."
+}
+
+/** No registra mediciones: supervisa, configura rangos y gestiona puntos. */
+class PerfilJefatura : PerfilUsuario() {
+    override val puedeConfigurarRangos: Boolean = true
+    override val puedeGestionarPuntos: Boolean = true
+
+    override fun descripcion(): String = "Supervisa todas las granjas y gestiona los puntos de medición."
+}
+
 /** Perfiles de usuario definidos en el caso (respuesta 13 del docente). */
-enum class Rol(val etiqueta: String) {
-    OPERARIO("Operario"),
-    SUPERVISOR("Supervisor"),
-    JEFATURA("Jefatura");
+enum class Rol(val etiqueta: String, private val perfil: PerfilUsuario) {
+    OPERARIO("Operario", PerfilOperario()),
+    SUPERVISOR("Supervisor", PerfilSupervisor()),
+    JEFATURA("Jefatura", PerfilJefatura());
 
-    /** Operarios y supervisores registran controles; la jefatura solo consulta. */
-    val puedeRegistrarMediciones: Boolean get() = this != JEFATURA
-
-    /** Solo el supervisor valida y cierra alertas (respuestas 21 y 22). */
-    val puedeCerrarAlertas: Boolean get() = this == SUPERVISOR
-
-    /** Los rangos son configurables (respuesta 4); un operario no puede cambiarlos. */
-    val puedeConfigurarRangos: Boolean get() = this != OPERARIO
-
-    /** Supervisores y jefatura pueden crear, editar y eliminar puntos de medición. */
-    val puedeGestionarPuntos: Boolean get() = this != OPERARIO
+    // El resultado depende de la subclase real de "perfil" (polimorfismo).
+    val puedeRegistrarMediciones: Boolean get() = perfil.puedeRegistrarMediciones
+    val puedeCerrarAlertas: Boolean get() = perfil.puedeCerrarAlertas
+    val puedeConfigurarRangos: Boolean get() = perfil.puedeConfigurarRangos
+    val puedeGestionarPuntos: Boolean get() = perfil.puedeGestionarPuntos
+    val descripcion: String get() = perfil.descripcion()
 }
 
 enum class EstadoCloro(val etiqueta: String) {
