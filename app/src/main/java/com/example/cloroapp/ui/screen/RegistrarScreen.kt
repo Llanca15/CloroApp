@@ -76,6 +76,8 @@ import com.example.cloroapp.ui.componentes.paleta
 import com.example.cloroapp.ui.viewmodel.RegistroViewModel
 import kotlinx.coroutines.launch
 
+import android.widget.Toast
+
 /** Registro de un control de cloro en terreno, con TakePicture + FileProvider y Room. */
 @Composable
 fun RegistrarScreen(
@@ -94,9 +96,7 @@ fun RegistrarScreen(
     val lanzadorTakePicture = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { exito ->
-        if (exito) {
-            vm.confirmarFotoCapturada(contexto)
-        }
+        if (exito) vm.confirmarFotoCapturada(contexto) else vm.eliminarFoto()
     }
 
     val lanzadorPermisoCamara = rememberLauncherForActivityResult(
@@ -118,7 +118,7 @@ fun RegistrarScreen(
     }
     LaunchedEffect(estado.mensaje) {
         estado.mensaje?.let {
-            scope.launch { snackbar.showSnackbar(it) }
+            Toast.makeText(contexto, it, Toast.LENGTH_LONG).show()
             vm.consumirMensaje()
         }
     }

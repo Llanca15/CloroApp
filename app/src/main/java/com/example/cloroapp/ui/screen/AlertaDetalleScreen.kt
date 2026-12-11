@@ -104,9 +104,7 @@ fun AlertaDetalleScreen(
     val lanzadorTakePicture = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture()
     ) { exito ->
-        if (exito) {
-            vm.confirmarFotoCapturada(contexto)
-        }
+        if (exito) vm.confirmarFotoCapturada(contexto) else vm.eliminarFoto()
     }
 
     val lanzadorPermisoCamara = rememberLauncherForActivityResult(

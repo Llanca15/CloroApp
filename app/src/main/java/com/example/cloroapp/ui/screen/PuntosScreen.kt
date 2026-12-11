@@ -56,6 +56,9 @@ import com.example.cloroapp.ui.componentes.paleta
 import com.example.cloroapp.ui.viewmodel.PuntosViewModel
 import com.example.cloroapp.ui.viewmodel.SesionViewModel
 
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+
 @Composable
 fun PuntosScreen(
     usuario: Usuario,
@@ -75,6 +78,14 @@ fun PuntosScreen(
 
     LaunchedEffect(usuario.id) {
         vm.cargarGranjas()
+    }
+
+    val contexto = LocalContext.current
+    LaunchedEffect(mensaje) {
+        mensaje?.let {
+            Toast.makeText(contexto, it, Toast.LENGTH_LONG).show()
+            vm.consumirMensaje()
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
