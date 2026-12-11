@@ -18,8 +18,10 @@ object ApiConfig {
      * - ms-alertas en el puerto 8082 (alertas y acciones correctivas)
      * En el emulador de Android Studio, 10.0.2.2 apunta al localhost del PC.
      */
-    const val BASE_URL = "http://10.0.2.2:8081/"
-    const val ALERTAS_BASE_URL = "http://10.0.2.2:8082/"
+    const val BASE_URL = "http://127.0.0.1:8081/"
+    // Usar "http://10.0.2.2:8081/" Si es para emulador Android
+    const val ALERTAS_BASE_URL = "http://127.0.0.1:8082/"
+    // Usar "http://10.0.2.2:8082/" Si es para emulador Android
     const val USAR_API_SIMULADA = false
 }
 

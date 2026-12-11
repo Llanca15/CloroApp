@@ -23,3 +23,19 @@ class MainActivity : ComponentActivity() {
         }
     }
 }
+
+// Estos se tienene que usar en el terminal para poder conectarse al celular
+
+// adb reverse tcp:8081 tcp:8081
+// adb reverse tcp:8082 tcp:8082
+
+// & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" reverse tcp:8081 tcp:8081
+// & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" reverse tcp:8082 tcp:8082
+
+// Para conectarse al emulador de Android Studio Son los mismos pero si no funcionan hay que agregarles -e
+
+// adb -e reverse tcp:8081 tcp:8081
+// adb -e reverse tcp:8082 tcp:8082
+
+// & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" -e reverse tcp:8081 tcp:8081
+// & "$env:LOCALAPPDATA\Android\Sdk\platform-tools\adb.exe" -e reverse tcp:8082 tcp:8082
